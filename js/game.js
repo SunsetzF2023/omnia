@@ -1836,6 +1836,7 @@ const CIV = {
         gain = Math.round(gain);
         if (!silent) { CIV[res] += gain; if (res === 'cul') CIV.culTotal += gain; }
         const anchor = (anchors && g.find(x => anchors.some(a => a.r === x.r && a.c === x.c))) || g[0];
+        g._anchor = anchor;
         const ids = new Set(g.map(x => x.id));
         CIV.tiles = CIV.tiles.filter(x => !ids.has(x.id));
         const li = CIV_LEVELS.indexOf(v);
@@ -1843,7 +1844,11 @@ const CIV = {
           CIV.tiles.push({ id: CIV.nextId++, kind: k, val: CIV_LEVELS[li + 1], r: anchor.r, c: anchor.c, pop: true });
         if (!silent) CIV.msg = CIV_KINDS[k].icon + ' 合成 ×' + g.length + '，' + { food:'粮食', ind:'工业', cul:'文化' }[res] + ' +' + gain;
       }
-      anchors = null;
+      // 下一次连锁以本次升级方块的位置为锚点，保持连锁在落点继续
+      anchors = groups.map(g => {
+        const a = g._anchor;
+        return a ? { r: a.r, c: a.c } : null;
+      }).filter(Boolean);
     }
     return any;
   },
