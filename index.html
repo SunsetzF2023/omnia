@@ -460,6 +460,54 @@ canvas.ldg-chart{width:100%!important;max-height:200px;}
 #g24-particles{position:absolute;inset:0;pointer-events:none;z-index:5;overflow:hidden;}
 .g2048-particle{position:absolute;font-weight:700;color:var(--amber);font-family:var(--mono);pointer-events:none;z-index:100;animation:particle-up .7s ease-out forwards;}
 @keyframes particle-up{0%{opacity:1;transform:translate(-50%,-50%) translateY(0);}100%{opacity:0;transform:translate(-50%,-50%) translateY(-50px);}}
+/* ── 方寸文明·2048 ── */
+.civ-top{display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:center;}
+.civ-title{font-size:22px;font-weight:700;color:var(--text);}
+.civ-title span{color:var(--amber);font-size:16px;margin-left:2px;}
+.civ-era{display:flex;flex-direction:column;align-items:center;background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:4px 12px;font-size:11px;color:var(--dim);}
+.civ-era b{color:var(--teal-t);font-size:14px;}
+.civ-top .g2048-new-btn[disabled],.civ-skill[disabled]{opacity:.4;cursor:not-allowed;}
+.civ-res{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;}
+.civ-r{background:var(--bg2);border:1px solid var(--border);border-radius:5px;padding:5px 12px;font-size:13px;color:var(--dim);display:flex;align-items:center;gap:6px;}
+.civ-r b{color:var(--text);font-size:15px;}
+.civ-r small{font-size:10px;color:var(--dim);}
+.civ-r.warn{border-color:var(--red);}
+.civ-r.warn b{color:var(--red);}
+.civ-cul{flex-wrap:wrap;min-width:150px;}
+.civ-bar{flex-basis:100%;height:5px;background:var(--bg3);border-radius:3px;overflow:hidden;}
+.civ-bar i{display:block;height:100%;background:#a371f7;transition:width .2s;}
+.civ-skills{display:flex;gap:8px;}
+.civ-skill{padding:5px 12px;background:var(--bg3);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:var(--mono);font-size:12px;cursor:pointer;}
+.civ-skill b{color:var(--amber);font-weight:400;}
+.civ-skill.on{border-color:var(--amber);background:var(--amber-dim);}
+.civ-wrap{position:relative;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:7px;}
+.civ-grid{position:relative;}
+.civ-cell{position:absolute;border-radius:4px;background:var(--bg3);}
+.civ-cell.target{outline:2px dashed var(--amber);cursor:pointer;}
+.civ-tile{position:absolute;top:0;left:0;border-radius:5px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;line-height:1.1;transition:transform .12s ease-in-out;z-index:1;}
+.civ-tile .civ-ic{font-size:.85em;}
+.civ-tile.new{animation:civ-in .18s ease-out;}
+.civ-tile.pop{animation:civ-pop .2s ease-out;}
+@keyframes civ-in{from{opacity:0;scale:.3}to{opacity:1;scale:1}}
+@keyframes civ-pop{50%{scale:1.15}}
+.civ-tile.k-food{background:hsl(130,30%,calc(18% + var(--l,0)*3%));color:#a6f0b0;}
+.civ-tile.k-ind{background:hsl(30,45%,calc(18% + var(--l,0)*3%));color:#ffc98a;}
+.civ-tile.k-cul{background:hsl(265,35%,calc(20% + var(--l,0)*3%));color:#d6b8ff;}
+.civ-tile.k-war{background:#5a1616;color:#ff8a80;border:1px solid var(--red);}
+.civ-tile.lv1{--l:0}.civ-tile.lv2{--l:1}.civ-tile.lv3{--l:2}.civ-tile.lv4{--l:3}.civ-tile.lv5{--l:4}.civ-tile.lv6{--l:5}
+.civ-tile.lv7{--l:6;box-shadow:0 0 8px rgba(255,255,255,.15)}.civ-tile.lv8,.civ-tile.lv9,.civ-tile.lv10,.civ-tile.lv11{--l:7;box-shadow:0 0 12px rgba(255,215,0,.35)}
+.civ-modal{position:absolute;inset:0;background:rgba(13,17,23,.88);border-radius:8px;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px;text-align:center;}
+.civ-modal-t{font-size:17px;font-weight:700;color:var(--amber);}
+.civ-modal-t.lose{color:var(--red);}
+.civ-modal-t.win{color:var(--teal-t);}
+.civ-sum{font-size:12px;color:var(--dim);}
+.civ-tech{width:90%;max-width:260px;padding:8px 10px;background:var(--bg2);border:1px solid var(--border);border-radius:6px;color:var(--text);cursor:pointer;font-family:var(--mono);text-align:left;display:flex;flex-direction:column;gap:2px;}
+.civ-tech:hover{border-color:var(--amber);}
+.civ-tech b{color:var(--amber);font-size:13px;}
+.civ-tech span{font-size:11px;color:var(--dim);}
+.civ-note{font-size:12px;color:var(--teal-t);}
+.civ-techs{font-size:11px;color:var(--dim);display:flex;gap:4px;flex-wrap:wrap;justify-content:center;}
+.civ-techs span{background:var(--bg3);border:1px solid var(--border);border-radius:3px;padding:1px 6px;color:var(--text);}
 /* 2048 layout — 游戏区域 + 排行榜并排 */
 .g2048-body{display:flex;align-items:flex-start;gap:20px;}
 /* 2048 leaderboard — 右侧面板 */

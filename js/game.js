@@ -9,6 +9,7 @@ const GAMES = {
   'minesweeper': { name: '扫雷', icon: '💣', diffs: ['简单','中等','困难'] },
   'sudoku':      { name: '数独', icon: '🧩', diffs: ['简单','中等','困难'] },
   'tetris':      { name: '俄罗斯方块', icon: '🧱', diffs: ['经典'] },
+  'civ2048':     { name: '方寸文明', icon: '🏛️', diffs: ['4×4起步','5×5起步','困难'] },
 };
 let gCurr = '2048', gDiff = 0;   // 当前游戏 & 难度索引
 const APPSCRIPT = 'https://script.google.com/macros/s/AKfycbyDR6xKzyevIhi3e1zgWC8KvnWH2JaB7ni7Eo_Md7SKknRASUOtRt8Hj_02470Z-CmV3w/exec';
@@ -56,6 +57,7 @@ function launchGame() {
   MS.init();
   SD.init();
   TETRIS.init();
+  CIV.init();
   window._activeGame = gCurr;
 }
 
@@ -68,6 +70,7 @@ function deactivateGame() {
   MS.deactivate();
   SD.deactivate();
   TETRIS.deactivate();
+  CIV.deactivate();
 }
 
 // ── 侧边栏折叠 ──────────────────────────────────
@@ -80,7 +83,7 @@ function toggleGameSidebar() {
   if (btn) btn.textContent = collapsed ? '▶' : '◀'
   localStorage.setItem('game_sidebar_collapsed', collapsed ? '1' : '0')
   // 侧边栏折叠后触发 resize 重新计算网格
-  setTimeout(() => { if (gCurr === '2048') G24._resize(); if (gCurr === 'minesweeper') MS._resize(); if (gCurr === 'sudoku') SD._resize(); }, 250)
+  setTimeout(() => { if (gCurr === '2048') G24._resize(); if (gCurr === 'minesweeper') MS._resize(); if (gCurr === 'sudoku') SD._resize(); if (gCurr === 'civ2048') CIV._render(); }, 250)
 }
 
 function _initSidebarState() {
@@ -1688,3 +1691,349 @@ const TETRIS = {
 
 // ── init2048 兼容旧引用 ─────────────────────────
 function init2048() { G24.init(); }
+
+// ══════════════════════════════════════════════════
+//  方寸文明 · 2048 — 2048 合并 + 文明资源/时代/科技
+//  三类方块（粮食/工业/文化）同类同级才能合并，合并产出对应资源；
+//  每步消耗粮食，粮食 < 0 文明灭亡；文化攒满进入下一时代并选择科技。
+// ══════════════════════════════════════════════════
+const CIV_ERAS = [
+  { name:'远古时代', goal:40,   step:200 },
+  { name:'古典时代', goal:90,   step:50  },
+  { name:'中古时代', goal:160,  step:20  },
+  { name:'启蒙时代', goal:260,  step:10  },
+  { name:'工业时代', goal:400,  step:4   },
+  { name:'战争时代', goal:580,  step:2   },
+  { name:'信息时代', goal:800,  step:1   },
+  { name:'太空时代', goal:1100, step:1   },
+];
+const CIV_KINDS = {
+  food: { icon:'🌾', name:'粮食' },
+  ind:  { icon:'⚒️', name:'工业' },
+  cul:  { icon:'📜', name:'文化' },
+};
+const CIV_TECHS = [
+  { id:'farm',     name:'农耕',   desc:'新生成的粮食方块直接为 4 级' },
+  { id:'bronze',   name:'青铜',   desc:'新生成的工业方块直接为 4 级' },
+  { id:'scroll',   name:'竹简',   desc:'新生成的文化方块直接为 4 级' },
+  { id:'writing',  name:'文字',   desc:'反悔次数 +2' },
+  { id:'irrig',    name:'灌溉',   desc:'每步粮食消耗 -1（最少 1）' },
+  { id:'granary',  name:'粮仓',   desc:'立即获得 40 粮食' },
+  { id:'harvest',  name:'丰收',   desc:'粮食合并收益 +50%' },
+  { id:'guild',    name:'行会',   desc:'工业合并收益 +50%' },
+  { id:'philo',    name:'哲学',   desc:'文化合并收益 +50%' },
+  { id:'wheel',    name:'车轮',   desc:'「刀耕火种」费用减半' },
+  { id:'engineer', name:'工程学', desc:'「拆除」费用减半' },
+  { id:'diplo',    name:'外交',   desc:'战争出现频率减半，倒计时减半' },
+];
+
+const CIV = {
+  active:false, over:false, won:false, n:4, n0:4, hard:false,
+  tiles:[], nextId:1, food:0, ind:0, cul:0, culTotal:0, era:0, year:-10000, moves:0,
+  techs:[], undoLeft:3, history:[], skill:null, choosing:null, elMap:{}, msg:'',
+
+  get cfg() {
+    const cell = _fitCell(76, CIV.n, CIV.n, 60, 260);
+    return { cell, gap: Math.max(3, Math.round(cell * 0.09)), font: Math.max(11, Math.round(cell * 0.24)) };
+  },
+
+  init() {
+    if (gCurr !== 'civ2048') return;
+    CIV.deactivate();
+    CIV.active = true;
+    CIV.n0 = gDiff === 1 ? 5 : 4; CIV.n = CIV.n0; CIV.hard = gDiff === 2;
+    CIV.tiles = []; CIV.nextId = 1; CIV.over = false; CIV.won = false;
+    CIV.food = CIV.hard ? 15 : 20; CIV.ind = 0; CIV.cul = 0; CIV.culTotal = 0;
+    CIV.era = 0; CIV.year = -10000; CIV.moves = 0; CIV.techs = [];
+    CIV.undoLeft = 3; CIV.history = []; CIV.skill = null; CIV.choosing = null; CIV.msg = '';
+    CIV._spawn(); CIV._spawn(); CIV._spawn('food');
+    CIV._render();
+    document.addEventListener('keydown', CIV._key);
+    window.addEventListener('resize', CIV._onResize);
+  },
+
+  deactivate() {
+    document.removeEventListener('keydown', CIV._key);
+    window.removeEventListener('resize', CIV._onResize);
+    CIV.active = false;
+  },
+
+  has(id) { return CIV.techs.includes(id); },
+  _at(r, c) { return CIV.tiles.find(t => t.r === r && t.c === c); },
+  _empty() {
+    const e = [];
+    for (let r = 0; r < CIV.n; r++) for (let c = 0; c < CIV.n; c++) if (!CIV._at(r, c)) e.push({ r, c });
+    return e;
+  },
+  _moveCost() {
+    let cost = 1 + Math.floor(CIV.era / 2) + (CIV.hard ? 1 : 0);
+    if (CIV.has('irrig')) cost -= 1;
+    return Math.max(1, cost);
+  },
+  _fireCost() { return CIV.has('wheel') ? 3 : 6; },
+  _razeCost() { return CIV.has('engineer') ? 5 : 10; },
+
+  _spawn(kind) {
+    const e = CIV._empty();
+    if (!e.length) return null;
+    const { r, c } = e[Math.floor(Math.random() * e.length)];
+    if (!kind) { const x = Math.random(); kind = x < 0.42 ? 'food' : x < 0.72 ? 'ind' : 'cul'; }
+    const boost = { food:'farm', ind:'bronze', cul:'scroll' }[kind];
+    let val = Math.random() < 0.9 ? 2 : 4;
+    if (CIV.has(boost)) val = Math.max(val, 4);
+    const t = { id: CIV.nextId++, kind, val, r, c, isNew: true };
+    CIV.tiles.push(t);
+    return t;
+  },
+
+  _spawnWar() {
+    if (CIV.era < 2) return;
+    const every = (CIV.hard ? 8 : 12) * (CIV.has('diplo') ? 2 : 1);
+    if (CIV.moves % every !== 0) return;
+    const e = CIV._empty();
+    if (!e.length) return;
+    const { r, c } = e[Math.floor(Math.random() * e.length)];
+    const cd = CIV.has('diplo') ? 5 : 10;
+    CIV.tiles.push({ id: CIV.nextId++, kind:'war', val:0, cd, r, c, isNew:true });
+  },
+
+  _lines(dir) {
+    const n = CIV.n, lines = [];
+    for (let i = 0; i < n; i++) {
+      const L = [];
+      for (let j = 0; j < n; j++) {
+        if (dir === 'left')  L.push([i, j]);
+        if (dir === 'right') L.push([i, n - 1 - j]);
+        if (dir === 'up')    L.push([j, i]);
+        if (dir === 'down')  L.push([n - 1 - j, i]);
+      }
+      lines.push(L);
+    }
+    return lines;
+  },
+
+  _snapshot() {
+    return JSON.stringify({ tiles:CIV.tiles.map(t => ({ ...t, isNew:false, pop:false })), nextId:CIV.nextId, food:CIV.food, ind:CIV.ind, cul:CIV.cul,
+      culTotal:CIV.culTotal, era:CIV.era, year:CIV.year, moves:CIV.moves, techs:CIV.techs, n:CIV.n });
+  },
+
+  move(dir) {
+    if (!CIV.active || CIV.over || CIV.choosing) return;
+    const before = CIV._snapshot();
+    const gain = { food:0, ind:0, cul:0 };
+    let moved = false;
+    const next = [];
+    CIV._lines(dir).forEach(line => {
+      let seg = [];
+      const flush = () => {
+        const ts = seg.map(([r, c]) => CIV._at(r, c)).filter(Boolean);
+        const out = [];
+        for (let i = 0; i < ts.length; i++) {
+          const a = ts[i], b = ts[i + 1];
+          if (b && a.kind === b.kind && a.val === b.val) {
+            out.push({ ...a, val: a.val * 2, pop: true, isNew: false });
+            gain[a.kind] += a.val * 2;
+            i++;
+          } else out.push({ ...a, pop: false, isNew: false });
+        }
+        out.forEach((t, k) => {
+          const [r, c] = seg[k];
+          if (t.r !== r || t.c !== c || t.pop) moved = true;
+          t.r = r; t.c = c;
+          next.push(t);
+        });
+        seg = [];
+      };
+      line.forEach(([r, c]) => {
+        const t = CIV._at(r, c);
+        if (t && t.kind === 'war') { flush(); next.push({ ...t, isNew:false }); }
+        else seg.push([r, c]);
+      });
+      flush();
+    });
+    if (!moved) return;
+    CIV.history.push(before);
+    if (CIV.history.length > 10) CIV.history.shift();
+    CIV.tiles = next;
+    CIV.moves++;
+    CIV.year += CIV_ERAS[CIV.era].step;
+    const mult = k => ({ food:'harvest', ind:'guild', cul:'philo' }[k]);
+    for (const k of ['food', 'ind', 'cul']) {
+      let g = gain[k] / 2;
+      if (CIV.has(mult(k))) g *= 1.5;
+      gain[k] = Math.round(g);
+    }
+    CIV.food += gain.food - CIV._moveCost();
+    CIV.ind += gain.ind;
+    CIV.cul += gain.cul; CIV.culTotal += gain.cul;
+    CIV.tiles = CIV.tiles.filter(t => { if (t.kind !== 'war') return true; t.cd--; return t.cd > 0; });
+    CIV._spawn();
+    CIV._spawnWar();
+    CIV.msg = '';
+    CIV._afterTurn();
+  },
+
+  _afterTurn() {
+    if (CIV.food < 0) {
+      CIV.over = true; CIV.msg = '饥荒蔓延，文明灭亡';
+    } else if (CIV.cul >= CIV_ERAS[CIV.era].goal) {
+      CIV.cul -= CIV_ERAS[CIV.era].goal;
+      if (CIV.era === CIV_ERAS.length - 1) {
+        CIV.won = true; CIV.over = true; CIV.msg = '🚀 人类飞向宇宙！';
+      } else {
+        CIV.era++;
+        if ((CIV.era === 2 || CIV.era === 4) && CIV.n < CIV.n0 + 2) { CIV.n++; CIV.msg = '🗺️ 疆域扩张！地图变为 ' + CIV.n + '×' + CIV.n; }
+        const pool = CIV_TECHS.filter(t => !CIV.has(t.id));
+        for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+        CIV.choosing = pool.slice(0, 3);
+        if (!CIV.choosing.length) CIV.choosing = null;
+      }
+    } else if (!CIV._canMove() && CIV.ind < CIV._razeCost()) {
+      CIV.over = true; CIV.msg = '文明停滞，无路可走';
+    }
+    CIV._best();
+    CIV._render();
+  },
+
+  _canMove() {
+    if (CIV._empty().length) return true;
+    for (const t of CIV.tiles) {
+      if (t.kind === 'war') continue;
+      for (const [dr, dc] of [[0, 1], [1, 0]]) {
+        const o = CIV._at(t.r + dr, t.c + dc);
+        if (o && o.kind === t.kind && o.val === t.val) return true;
+      }
+    }
+    return false;
+  },
+
+  pickTech(id) {
+    if (!CIV.choosing) return;
+    CIV.techs.push(id);
+    if (id === 'writing') CIV.undoLeft += 2;
+    if (id === 'granary') CIV.food += 40;
+    CIV.choosing = null;
+    CIV.history = [];
+    CIV._afterTurn();
+  },
+
+  undo() {
+    if (!CIV.active || CIV.choosing || CIV.undoLeft <= 0 || !CIV.history.length) return;
+    if (CIV.won) return;
+    const s = JSON.parse(CIV.history.pop());
+    Object.assign(CIV, s);
+    CIV.undoLeft--; CIV.over = false; CIV.skill = null; CIV.msg = '';
+    CIV._render();
+  },
+
+  useSkill(k) {
+    if (CIV.over || CIV.choosing) return;
+    CIV.skill = CIV.skill === k ? null : k;
+    CIV._render();
+  },
+
+  clickCell(r, c) {
+    if (!CIV.skill || CIV.over || CIV.choosing) return;
+    const t = CIV._at(r, c);
+    if (CIV.skill === 'fire') {
+      if (t || CIV.ind < CIV._fireCost()) return;
+      CIV.history.push(CIV._snapshot());
+      CIV.ind -= CIV._fireCost();
+      CIV.tiles.push({ id: CIV.nextId++, kind:'food', val:4, r, c, isNew:true });
+    } else if (CIV.skill === 'raze') {
+      if (!t || CIV.ind < CIV._razeCost()) return;
+      CIV.history.push(CIV._snapshot());
+      CIV.ind -= CIV._razeCost();
+      CIV.tiles = CIV.tiles.filter(x => x !== t);
+    }
+    CIV.skill = null;
+    CIV._afterTurn();
+  },
+
+  _best() {
+    const key = 'civ2048_best_' + gDiff;
+    const prev = JSON.parse(localStorage.getItem(key) || '{"era":0,"cul":0}');
+    if (CIV.era > prev.era || (CIV.era === prev.era && CIV.culTotal > prev.cul))
+      localStorage.setItem(key, JSON.stringify({ era: CIV.era, cul: CIV.culTotal }));
+  },
+
+  _yearStr() { return CIV.year < 0 ? '公元前 ' + (-CIV.year) + ' 年' : '公元 ' + (CIV.year || 1) + ' 年'; },
+
+  _render() {
+    const view = document.getElementById('game-view');
+    if (!view || !CIV.active) return;
+    const cfg = CIV.cfg, n = CIV.n;
+    const gw = n * cfg.cell + (n - 1) * cfg.gap;
+    const era = CIV_ERAS[CIV.era];
+    const best = JSON.parse(localStorage.getItem('civ2048_best_' + gDiff) || '{"era":0,"cul":0}');
+    const pct = Math.min(100, Math.round(CIV.cul / era.goal * 100));
+    const btn = (k, label, cost) => '<button class="civ-skill' + (CIV.skill === k ? ' on' : '') + '"'
+      + (CIV.ind < cost ? ' disabled' : '') + ' onclick="CIV.useSkill(\'' + k + '\')">' + label + ' <b>⚒️' + cost + '</b></button>';
+    let html =
+      '<div class="civ-top">'
+      + '<div class="civ-title">方寸文明<span>·2048</span></div>'
+      + '<div class="civ-era"><b>' + era.name + '</b><span>' + CIV._yearStr() + '</span></div>'
+      + '<button class="g2048-new-btn" onclick="CIV.init()">新游戏</button>'
+      + '<button class="g2048-new-btn" id="civ-undo"' + (CIV.undoLeft <= 0 || !CIV.history.length || CIV.won ? ' disabled' : '') + ' onclick="CIV.undo()">↩ 反悔 (' + CIV.undoLeft + ')</button>'
+      + '</div>'
+      + '<div class="civ-res">'
+      + '<div class="civ-r' + (CIV.food <= CIV._moveCost() * 3 ? ' warn' : '') + '">🌾 <b id="civ-food">' + CIV.food + '</b><small>每步 -' + CIV._moveCost() + '</small></div>'
+      + '<div class="civ-r">⚒️ <b id="civ-ind">' + CIV.ind + '</b></div>'
+      + '<div class="civ-r civ-cul">📜 <b id="civ-cul">' + CIV.cul + '</b>/' + era.goal + '<div class="civ-bar"><i style="width:' + pct + '%"></i></div></div>'
+      + '</div>'
+      + '<div class="civ-skills">' + btn('fire', '🔥 刀耕火种', CIV._fireCost()) + btn('raze', '🪓 拆除', CIV._razeCost()) + '</div>'
+      + '<div class="civ-wrap"><div class="civ-grid" id="civ-grid" style="width:' + gw + 'px;height:' + gw + 'px">';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      const t = CIV._at(r, c);
+      const can = CIV.skill === 'fire' ? !t : CIV.skill === 'raze' ? !!t : false;
+      html += '<div class="civ-cell' + (can ? ' target' : '') + '" style="left:' + (c * (cfg.cell + cfg.gap)) + 'px;top:' + (r * (cfg.cell + cfg.gap)) + 'px;width:' + cfg.cell + 'px;height:' + cfg.cell + 'px" onclick="CIV.clickCell(' + r + ',' + c + ')"></div>';
+    }
+    CIV.tiles.forEach(t => {
+      const x = t.c * (cfg.cell + cfg.gap), y = t.r * (cfg.cell + cfg.gap);
+      const lv = t.kind === 'war' ? 0 : Math.min(11, Math.log2(t.val));
+      const inner = t.kind === 'war'
+        ? '<span class="civ-ic">⚔️</span><span class="civ-v">' + t.cd + '</span>'
+        : '<span class="civ-ic">' + CIV_KINDS[t.kind].icon + '</span><span class="civ-v">' + t.val + '</span>';
+      html += '<div class="civ-tile k-' + t.kind + ' lv' + lv + (t.pop ? ' pop' : '') + (t.isNew ? ' new' : '') + '" data-id="' + t.id + '" style="width:' + cfg.cell + 'px;height:' + cfg.cell + 'px;font-size:' + cfg.font + 'px;transform:translate(' + x + 'px,' + y + 'px)" onclick="CIV.clickCell(' + t.r + ',' + t.c + ')">' + inner + '</div>';
+    });
+    html += '</div>';
+    if (CIV.choosing) {
+      html += '<div class="civ-modal"><div class="civ-modal-t">进入 ' + era.name + '！选择一项科技</div>'
+        + CIV.choosing.map(t => '<button class="civ-tech" onclick="CIV.pickTech(\'' + t.id + '\')"><b>' + t.name + '</b><span>' + t.desc + '</span></button>').join('')
+        + '</div>';
+    } else if (CIV.over) {
+      html += '<div class="civ-modal"><div class="civ-modal-t ' + (CIV.won ? 'win' : 'lose') + '">' + CIV.msg + '</div>'
+        + '<div class="civ-sum">止步 ' + era.name + ' · ' + CIV._yearStr() + ' · 累计文化 ' + CIV.culTotal + '</div>'
+        + (CIV.undoLeft > 0 && CIV.history.length && !CIV.won ? '<button class="g2048-new-btn" onclick="CIV.undo()">↩ 反悔一步 (' + CIV.undoLeft + ')</button> ' : '')
+        + '<button class="g2048-new-btn" onclick="CIV.init()">重新开始</button></div>';
+    }
+    html += '</div>'
+      + (CIV.msg && !CIV.over ? '<div class="civ-note">' + CIV.msg + '</div>' : '')
+      + (CIV.techs.length ? '<div class="civ-techs">科技：' + CIV.techs.map(id => '<span>' + CIV_TECHS.find(t => t.id === id).name + '</span>').join('') + '</div>' : '')
+      + '<div class="gm-hint">↑↓←→ / WASD / 滑动 | 同类同级方块合并：🌾 产粮食、⚒️ 产工业、📜 产文化 | 每步消耗粮食，粮食耗尽文明灭亡<br>'
+      + '文化攒满进入下一时代并选科技；中古起会出现 ⚔️ 战争（阻挡，倒计时归零消失）| 最佳：' + CIV_ERAS[best.era].name + ' · 文化 ' + best.cul + '</div>';
+    view.innerHTML = html;
+    CIV.tiles.forEach(t => { t.isNew = false; t.pop = false; });
+    const grid = document.getElementById('civ-grid');
+    if (grid) {
+      grid.addEventListener('touchstart', CIV._ts, { passive: true });
+      grid.addEventListener('touchend', CIV._te, { passive: false });
+    }
+  },
+
+  _ts(e) { const t = e.touches[0]; CIV._tx = t.clientX; CIV._ty = t.clientY; },
+  _te(e) {
+    const t = e.changedTouches[0], dx = t.clientX - CIV._tx, dy = t.clientY - CIV._ty;
+    if (Math.abs(dx) < 30 && Math.abs(dy) < 30) return;
+    e.preventDefault();
+    if (Math.abs(dx) > Math.abs(dy)) CIV.move(dx > 0 ? 'right' : 'left'); else CIV.move(dy > 0 ? 'down' : 'up');
+  },
+  _key(e) {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    const map = { ArrowLeft:'left', ArrowRight:'right', ArrowUp:'up', ArrowDown:'down', a:'left', A:'left', d:'right', D:'right', w:'up', W:'up', s:'down', S:'down' };
+    if (e.key === 'Escape' && CIV.skill) { CIV.skill = null; CIV._render(); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); CIV.undo(); return; }
+    if (map[e.key]) { e.preventDefault(); CIV.move(map[e.key]); }
+  },
+  _onResize() { clearTimeout(CIV._rt); CIV._rt = setTimeout(() => CIV._render(), 120); },
+};
