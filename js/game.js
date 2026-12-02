@@ -703,7 +703,7 @@ const G24 = {
 // ══════════════════════════════════════════════════
 const MS = {
   board:[], rows:0, cols:0, mines:0, revealed:0, flags:0, over:false, first:true, active:false,
-  _cellS:0, _timer:0, _timerId:null, _playerName:'', _leaderboard:[], _lbPage:0,
+  _cellS:0, _timer:0, _timerId:null, _playerName:'', _leaderboard:[], _lbPage:0, _undoLeft:3,
 
   get cfg() {
     const diffs = [
@@ -723,7 +723,7 @@ const MS = {
     MS.active = true;
     const c=MS.cfg; MS.rows=c.rows; MS.cols=c.cols; MS.mines=c.mines; MS._cellS=c.cs;
     MS.board=[]; MS.revealed=0; MS.flags=0; MS.over=false; MS.first=true;
-    MS._timer=0; MS._timerId=null; MS._playerName='';
+    MS._timer=0; MS._timerId=null; MS._playerName=''; MS._undoLeft=3;
     for (let r=0;r<MS.rows;r++) { MS.board[r]=[]; for (let co=0;co<MS.cols;co++) MS.board[r][co]={mine:false,revealed:false,flag:false,adj:0}; }
     MS._render();
     MS._fetchLB();
@@ -760,6 +760,7 @@ const MS = {
       + '<div class="ms-counter" id="ms-mines">'+String(MS.mines-MS.flags).padStart(3,'0')+'</div>'
       + '<span class="ms-face" id="ms-face" onclick="MS.init()">😊</span>'
       + '<div class="ms-counter" id="ms-timer">000</div>'
+      + '<div class="ms-counter" id="ms-undo" title="踩雷后自动消耗的反悔次数" style="margin-left:8px">↩3</div>'
       + '<button class="ms-new-btn" onclick="MS.init()" style="margin-left:8px">新游戏</button></div>'
       + '<div class="ms-grid" id="ms-grid" style="grid-template-columns:repeat('+MS.cols+','+c.cs+'px);"></div>'
       + '<div class="ms-lb-panel" id="ms-lb"></div>'
@@ -885,6 +886,14 @@ const MS = {
 
   _getCell(r,c) { const grid=document.getElementById('ms-grid'); return grid?grid.children[r*MS.cols+c]:null; },
 
+  _updateUndo() {
+    const el=document.getElementById('ms-undo');
+    if (el) {
+      el.textContent='↩'+MS._undoLeft;
+      el.style.opacity=MS._undoLeft>0?'1':'0.35';
+    }
+  },
+
   // ── 左键翻开 ──
   reveal(r,c) {
     if (MS.over||!MS.active) return;
@@ -892,6 +901,23 @@ const MS = {
     if (!b||b.revealed||b.flag) return;
     if (MS.first) { MS._placeMines(r,c); MS.first=false; MS._startTimer(); }
     if (b.mine) {
+      if (MS._undoLeft>0) {
+        MS._undoLeft--;
+        b.flag=true; MS.flags++;
+        const el=MS._getCell(r,c);
+        if (el) {
+          el.classList.add('flag');
+          el.textContent='💥';
+          setTimeout(()=>{ if(el.isConnected) el.textContent='🚩'; },700);
+        }
+        const mc=document.getElementById('ms-mines');
+        if(mc)mc.textContent=String(Math.max(0,MS.mines-MS.flags)).padStart(3,'0');
+        MS._updateUndo();
+        const face=document.getElementById('ms-face');
+        if(face){face.textContent='😰';setTimeout(()=>{if(!MS.over)face.textContent='😊'},900);}
+        MS._checkWin();
+        return;
+      }
       b.revealed=true; MS.over=true; MS._stopTimer();
       // 显示所有地雷
       for (let rr=0;rr<MS.rows;rr++) for (let cc=0;cc<MS.cols;cc++) {
